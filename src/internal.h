@@ -125,6 +125,10 @@ struct kissat {
   unsigned decision_pos;
   unsigned decision_len;
   unsigned *decision_list;  
+  const char *rbg_clause_path;
+  const char *rbg_vsids_path;
+  bool rbg_no_bump;
+  bool rbg_clause_applied;
   // Initialize Phases
   bool initphases_applied;
   const value *init_phase_buf;

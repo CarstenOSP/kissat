@@ -1,10 +1,13 @@
 #include "search.h"
 #include "analyze.h"
 #include "bump.h"
+#include "clause.h"
 #include "classify.h"
 #include "decide.h"
 #include "eliminate.h"
+#include "import.h"
 #include "inline.h"
+#include "inlinequeue.h"
 #include "internal.h"
 #include "logging.h"
 #include "lucky.h"
@@ -24,6 +27,8 @@
 #include "inlineheap.h"
 
 #include <inttypes.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 // ---- Load decision ----
 static void kissat_load_decision_list(kissat *solver, const char *path) {
@@ -111,6 +116,242 @@ static void kissat_load_decision_list(kissat *solver, const char *path) {
   
   solver->decision_len = (unsigned) size;
   solver->decision_pos = 0;
+}
+
+static bool import_active_literal (kissat *solver, int elit,
+                                   unsigned *ilit_ptr) {
+  if (!VALID_EXTERNAL_LITERAL (elit))
+    return false;
+  const unsigned ilit = kissat_import_literal (solver, elit);
+  if (ilit == INVALID_LIT || !VALID_INTERNAL_LITERAL (ilit))
+    return false;
+  const unsigned idx = IDX (ilit);
+  if (!ACTIVE (idx))
+    return false;
+  *ilit_ptr = ilit;
+  return true;
+}
+
+static unsigned inject_rbg_clauses_from_dimacs (kissat *solver,
+                                                const char *path) {
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    kissat_message (solver, "rbg: could not open learned clause file '%s'",
+                    path);
+    return 0;
+  }
+
+  char line[16384];
+  unsigned injected = 0;
+
+  while (fgets (line, sizeof line, f)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+
+    if (!*p || *p == '\n' || *p == '\r' || *p == 'c' || *p == 'p')
+      continue;
+
+    CLEAR_STACK (solver->clause);
+    bool tautological = false;
+    bool terminated = false;
+
+    while (*p) {
+      char *end = 0;
+      long elit_long = strtol (p, &end, 10);
+      if (end == p) {
+        p++;
+        continue;
+      }
+
+      p = end;
+
+      if (!elit_long) {
+        terminated = true;
+        break;
+      }
+
+      if (elit_long < INT_MIN || elit_long > INT_MAX)
+        continue;
+
+      const int elit = (int) elit_long;
+      unsigned ilit = INVALID_LIT;
+      if (!import_active_literal (solver, elit, &ilit))
+        continue;
+
+      bool duplicate = false;
+      for (all_stack (unsigned, other, solver->clause)) {
+        if (other == ilit) {
+          duplicate = true;
+          break;
+        }
+        if (other == NOT (ilit)) {
+          tautological = true;
+          break;
+        }
+      }
+
+      if (tautological) {
+        CLEAR_STACK (solver->clause);
+        break;
+      }
+
+      if (!duplicate)
+        PUSH_STACK (solver->clause, ilit);
+    }
+
+    if (!terminated || tautological || EMPTY_STACK (solver->clause)) {
+      CLEAR_STACK (solver->clause);
+      continue;
+    }
+
+    const unsigned size = SIZE_STACK (solver->clause);
+    if (size == 1) {
+      const unsigned unit = PEEK_STACK (solver->clause, 0);
+      kissat_learned_unit (solver, unit);
+    } else if (size == 2) {
+      const unsigned first = PEEK_STACK (solver->clause, 0);
+      const unsigned second = PEEK_STACK (solver->clause, 1);
+      kissat_new_binary_clause (solver, first, second);
+    } else {
+      (void) kissat_new_redundant_clause (solver, 2);
+    }
+
+    injected++;
+    CLEAR_STACK (solver->clause);
+  }
+
+  fclose (f);
+
+  if (!injected)
+    kissat_message (solver, "rbg: no clause found in '%s'", path);
+
+  return injected;
+}
+
+static unsigned bump_variables_from_clause_file (kissat *solver,
+                                                 const char *path) {
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    kissat_message (solver, "rbg: could not open learned clause file '%s'",
+                    path);
+    return 0;
+  }
+
+  char line[16384];
+  unsigned bumped = 0;
+
+  while (fgets (line, sizeof line, f)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+
+    if (!*p || *p == '\n' || *p == '\r' || *p == 'c' || *p == 'p')
+      continue;
+
+    while (*p) {
+      char *end = 0;
+      long elit_long = strtol (p, &end, 10);
+      if (end == p) {
+        p++;
+        continue;
+      }
+
+      p = end;
+
+      if (!elit_long)
+        continue;
+
+      if (elit_long < INT_MIN || elit_long > INT_MAX)
+        continue;
+
+      int elit = (int) elit_long;
+      if (elit < 0)
+        elit = -elit;
+      if (!elit)
+        continue;
+
+      unsigned ilit = INVALID_LIT;
+      if (!import_active_literal (solver, elit, &ilit))
+        continue;
+      const unsigned idx = IDX (ilit);
+      kissat_bump_variable (solver, idx);
+      if (!solver->stable)
+        kissat_move_to_front (solver, idx);
+      bumped++;
+    }
+  }
+
+  fclose (f);
+
+  if (bumped)
+    kissat_bump_score_increment (solver);
+
+  return bumped;
+}
+
+static unsigned bump_variables_from_file (kissat *solver, const char *path) {
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    kissat_message (solver, "rbg: could not open VSIDS bump file '%s'", path);
+    return 0;
+  }
+
+  unsigned bumped = 0;
+  unsigned external_idx = 0;
+
+  while (fscanf (f, "%u", &external_idx) == 1) {
+    if (!external_idx || external_idx > EXTERNAL_MAX_VAR)
+      continue;
+    const int elit = (int) external_idx;
+    unsigned ilit = INVALID_LIT;
+    if (!import_active_literal (solver, elit, &ilit))
+      continue;
+    const unsigned idx = IDX (ilit);
+    kissat_bump_variable (solver, idx);
+    if (!solver->stable)
+      kissat_move_to_front (solver, idx);
+    bumped++;
+  }
+
+  fclose (f);
+
+  if (bumped)
+    kissat_bump_score_increment (solver);
+
+  return bumped;
+}
+
+static void inject_rbg_clause_if_requested (kissat *solver) {
+  if (solver->rbg_clause_applied)
+    return;
+
+  solver->rbg_clause_applied = true;
+
+  if (!solver->rbg_clause_path)
+    return;
+
+  const unsigned injected =
+      inject_rbg_clauses_from_dimacs (solver, solver->rbg_clause_path);
+  if (!injected)
+    return;
+
+  if (solver->rbg_no_bump) {
+    kissat_message (solver,
+                    "rbg: injected %u learned clauses, bumping disabled",
+                    injected);
+    return;
+  }
+
+  unsigned bumped = 0;
+  if (solver->rbg_vsids_path)
+    bumped = bump_variables_from_file (solver, solver->rbg_vsids_path);
+  if (!bumped)
+    bumped = bump_variables_from_clause_file (solver, solver->rbg_clause_path);
+
+  kissat_message (solver,
+                  "rbg: injected %u learned clauses, bumped %u vars",
+                  injected, bumped);
 }
 
 static void init_tiers (kissat *solver) {
@@ -299,6 +540,8 @@ int kissat_search (kissat *solver) {
     res = kissat_lucky (solver);
   if (!res)
     kissat_classify (solver);
+  if (!res)
+    inject_rbg_clause_if_requested (solver);
   if (!res && searching (solver)) {
     start_search (solver);
     while (!res) {

@@ -23,6 +23,15 @@ void kissat_set_init_phase_file(kissat *solver, const char *path) {
 void kissat_set_decision_file(kissat *solver, const char *path) {
   solver->decision_path = path;
 }
+void kissat_set_rbg_learned_clause_file(kissat *solver, const char *path) {
+  solver->rbg_clause_path = path;
+}
+void kissat_set_rbg_vsids_bump_file(kissat *solver, const char *path) {
+  solver->rbg_vsids_path = path;
+}
+void kissat_set_rbg_no_bump(kissat *solver, int enabled) {
+  solver->rbg_no_bump = enabled ? true : false;
+}
 typedef struct application application;
 
 struct application {
@@ -231,6 +240,9 @@ static void print_complete_usage (void) {
   kissat_configuration_usage ();
   printf ("  --init-phase-file=<path>  load initial variable phases (0/1,+1/-1,...)\n");
   printf ("  --decision-file=<path>  load decision variable phases\n");
+  printf ("  --rbg-learned-clause-file=<path>  inject one learned clause into redundant DB\n");
+  printf ("  --rbg-vsids-bump-file=<path>  boost variable activities from file\n");
+  printf ("  --rbg-no-bump  inject learned clauses without VSIDS/activity bumping\n");
   printf ("\n");
   printf ("Or '<option>' is one of the following long options:\n\n");
   kissat_options_usage ();

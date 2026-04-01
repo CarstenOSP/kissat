@@ -40,6 +40,15 @@ kissat *kissat_init (void) {
   solver->initphases_applied = false;
   solver->init_phase_buf = 0;
   solver->init_phase_path = 0;
+  solver->decision_path = 0;
+  solver->decision_active = false;
+  solver->decision_pos = 0;
+  solver->decision_len = 0;
+  solver->decision_list = 0;
+  solver->rbg_clause_path = 0;
+  solver->rbg_vsids_path = 0;
+  solver->rbg_no_bump = false;
+  solver->rbg_clause_applied = false;
   solver->watching = true;
   solver->conflict.size = 2;
   solver->scinc = 1.0;
@@ -86,6 +95,10 @@ void kissat_release (kissat *solver) {
   kissat_release_heap (solver, &solver->schedule);
   kissat_release_vectors (solver);
   kissat_release_phases (solver);
+
+  if (solver->decision_list)
+    kissat_free (solver, solver->decision_list,
+                 solver->decision_len * sizeof (unsigned));
 
   RELEASE_STACK (solver->export);
   RELEASE_STACK (solver->import);
