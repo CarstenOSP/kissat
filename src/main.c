@@ -45,6 +45,60 @@ static const char *extract_init_phase_path_from_argv (int *argc, char ***argv) {
   *argc = w;
   return path;
 }
+
+static const char *extract_rbg_clause_path_from_argv (int *argc, char ***argv) {
+  char **av = *argv;
+  int ac = *argc;
+  const char *path = 0;
+  int w = 0;
+  for (int r = 0; r < ac; r++) {
+    const char *a = av[r];
+    if (!strncmp (a, "--rbg-learned-clause-file=", 26)) {
+      path = a + 26;
+      continue;
+    }
+    av[w++] = av[r];
+  }
+  av[w] = 0;
+  *argc = w;
+  return path;
+}
+
+static const char *extract_rbg_vsids_path_from_argv (int *argc, char ***argv) {
+  char **av = *argv;
+  int ac = *argc;
+  const char *path = 0;
+  int w = 0;
+  for (int r = 0; r < ac; r++) {
+    const char *a = av[r];
+    if (!strncmp (a, "--rbg-vsids-bump-file=", 22)) {
+      path = a + 22;
+      continue;
+    }
+    av[w++] = av[r];
+  }
+  av[w] = 0;
+  *argc = w;
+  return path;
+}
+
+static bool extract_rbg_no_bump_from_argv (int *argc, char ***argv) {
+  char **av = *argv;
+  int ac = *argc;
+  bool enabled = false;
+  int w = 0;
+  for (int r = 0; r < ac; r++) {
+    const char *a = av[r];
+    if (!strcmp (a, "--rbg-no-bump")) {
+      enabled = true;
+      continue;
+    }
+    av[w++] = av[r];
+  }
+  av[w] = 0;
+  *argc = w;
+  return enabled;
+}
 static kissat *volatile solver;
 
 // clang-format off
@@ -94,6 +148,23 @@ int main (int argc, char **argv) {
   if (decision_path) {
     kissat_set_decision_file(solver, decision_path);
     kissat_message(solver, "decision-file: option set to '%s'", decision_path);
+  }
+  const char *rbg_clause_path = extract_rbg_clause_path_from_argv (&argc, &argv);
+  if (rbg_clause_path) {
+    kissat_set_rbg_learned_clause_file (solver, rbg_clause_path);
+    kissat_message (solver, "rbg-learned-clause-file: option set to '%s'",
+                    rbg_clause_path);
+  }
+  const char *rbg_vsids_path = extract_rbg_vsids_path_from_argv (&argc, &argv);
+  if (rbg_vsids_path) {
+    kissat_set_rbg_vsids_bump_file (solver, rbg_vsids_path);
+    kissat_message (solver, "rbg-vsids-bump-file: option set to '%s'",
+                    rbg_vsids_path);
+  }
+  const bool rbg_no_bump = extract_rbg_no_bump_from_argv (&argc, &argv);
+  if (rbg_no_bump) {
+    kissat_set_rbg_no_bump (solver, 1);
+    kissat_message (solver, "rbg-no-bump: option enabled");
   }
   res = kissat_application (solver, argc, argv);
   kissat_reset_signal_handler ();

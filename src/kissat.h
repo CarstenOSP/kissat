@@ -5,6 +5,9 @@ typedef struct kissat kissat;
 
 void kissat_set_init_phase_file(struct kissat *, const char *path);
 void kissat_set_decision_file(kissat *solver, const char *path);
+void kissat_set_rbg_learned_clause_file(kissat *solver, const char *path);
+void kissat_set_rbg_vsids_bump_file(kissat *solver, const char *path);
+void kissat_set_rbg_no_bump(kissat *solver, int enabled);
 // Default (partial) IPASIR interface.
 
 const char *kissat_signature (void);
